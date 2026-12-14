@@ -1,0 +1,9 @@
+config.json
+*token*.txt
+__pycache__/
+*.pyc
+*.app/
+*.log
+mac-terminal-audit.log
+mac-terminal-confirm/
+.DS_Store

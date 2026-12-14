@@ -1,0 +1,136 @@
+{
+  "_access_requests_comment": "目录访问申请 API: roots 外目录由 agent 申请(path+reason 必填),你本地弹窗确认(confirm.py approve <request_id>,与删除同级强制确认,超时拒绝)后临时加入 roots。授权只存内存: ttl_seconds 到期或服务重启即失效;永久授权手改 roots。敏感目录(home 本身、~/.ssh/.aws/.gnupg、系统目录、confirm/废纸篓/审计日志所在位置)服务端直接拒绝,不会弹窗。enabled=false 关闭申请。",
+  "_bind_comment": "本机测试填 127.0.0.1；正式用填 \"tailscale\"，服务端自动探测这台 Mac 自己的 Tailscale 100.x 地址（不用手查、不会抄成别的设备的）。也可填具体的 100.x。服务端拒绝 0.0.0.0 和局域网地址；填 \"tailscale\" 但 Tailscale 还没装/没连上时拒绝启动并说明原因。",
+  "_commands_comment": "删掉某个命令 = 立刻禁用。git subcommands / npm run_scripts 只能收窄（代码里没有的子命令/脚本加了也没用，npm 脚本除外：run_scripts 里加你项目 package.json 里已有的脚本名即可扩展）。",
+  "_comment": "复制为 config.json 后改。改这里就是改权限，不用改代码。令牌也可不写文件、改用环境变量 MAC_TERMINAL_TOKEN（环境变量优先）。",
+  "_core_ops_comment": "核心操作（写文件、git commit/pull/checkout/stash、联网、删除）执行前在 Mac 本地弹窗提醒。delay_seconds 是提醒后延迟秒数（取消窗口，confirm.py deny 可取消）；require_confirm=true 改为必须本地 confirm.py approve 才执行，超时自动拒绝。notify=false 关弹窗（不建议）。",
+  "_deletion_comment": "v3 删除策略: 默认移入废纸篓(trash_dir 下带时间戳子目录,可恢复,审计记录落点); permanent_delete=true 才真删(默认关,开启后弹窗与日志显著标注)。批量上限超限整单拒绝。删除永远强制本地确认,弹窗列明路径清单。",
+  "_deny_comment": "v3 deny 优先规则(对齐 Claude Code): 内置不可删(~/.ssh ~/.aws ~/.gnupg 禁读; .git/hooks .git/config 与 LaunchAgents/Daemons 禁写),这里只能追加。/或~开头=绝对路径,其余=相对每个 root。",
+  "_permission_mode_comment": "v3 权限模式: strict=全部命令本地确认; standard=核心操作确认(默认推荐); relaxed=核心操作弹窗+延迟取消、沙箱内其余自动。删除/覆盖在任何模式下永远强制本地确认,不受模式影响。",
+  "_roots_comment": "常驻可访问目录(改成你自己的项目目录)。所有命令 cwd/路径参数必须落在 roots(常驻+已批准临时授权)内;沙箱只放行读这些目录。风险提示: roots 越宽,沙箱内可读范围越大——这两个目录的全部内容对命令可读,git 写操作档位可写整个 root;敏感 deny(~/.ssh 等禁读、任意深度 .git/hooks|config 禁写)与删除策略(只删构建产物子目录+废纸篓+强制确认)不变。roots 外目录走目录访问申请 API,临时授权。",
+  "_sandbox_comment": "Seatbelt 沙箱默认开。enabled=false 是显式关沙箱：只剩白名单+审计，每条日志和核心操作弹窗都会标无沙箱，不建议。build_write_subdirs 是构建档可写子目录（相对每个 root），同时也是 rm 唯一允许删除的范围。cache_dirs 是构建档可写的缓存目录。",
+  "_token_comment": "openssl rand -hex 32 生成，至少 32 字符。占位符会被服务端拒绝启动。轮换 = 换新值重启服务。",
+  "access_requests": {
+    "enabled": true,
+    "ttl_seconds": 86400,
+    "confirm_timeout_seconds": 300,
+    "max_pending": 8
+  },
+  "bind": "127.0.0.1",
+  "commands": {
+    "autoninja": {
+      "_comment": "chromium 构建慢，默认 2h、上限 6h。-C 目录必须在 roots 内。构建档（无网络）。",
+      "max_timeout": 21600,
+      "timeout": 7200
+    },
+    "cat": {
+      "timeout": 60
+    },
+    "cp": {
+      "_comment": "覆盖已有文件=删除级: 旧文件先移入废纸篓,强制本地确认;-n 不覆盖则不触发。",
+      "timeout": 300
+    },
+    "git": {
+      "_comment": "status/log/diff/branch 只读档；pull 联网档+核心提醒；add 构建档；commit/checkout/stash 构建档+核心提醒。push/reset/clean/rebase/--amend/--no-verify 永远不在白名单。config 里删掉某个子命令即禁用。",
+      "subcommands": [
+        "status",
+        "log",
+        "diff",
+        "branch",
+        "pull",
+        "add",
+        "commit",
+        "checkout",
+        "stash"
+      ],
+      "timeout": 60,
+      "write_timeout": 600
+    },
+    "grep": {
+      "timeout": 60
+    },
+    "head": {
+      "timeout": 60
+    },
+    "ls": {
+      "timeout": 60
+    },
+    "mkdir": {
+      "timeout": 120
+    },
+    "mv": {
+      "_comment": "同 cp: 覆盖已有文件先把旧文件移入废纸篓并强制确认。",
+      "timeout": 300
+    },
+    "npm": {
+      "_comment": "只允许 npm run <下面脚本>，不带额外参数，构建档（无网络）。npm install 不允许；脚本里若有联网步骤会在沙箱里失败。加脚本 = 在 run_scripts 里加名字。",
+      "run_scripts": [
+        "game:build",
+        "headless:build",
+        "test",
+        "art:check:strict"
+      ],
+      "timeout": 600
+    },
+    "rm": {
+      "_comment": "v3: 只删构建产物子目录内,通配符展开逐项校验,任一越界整单拒绝;强制本地确认后移入废纸篓(不真删,除非 deletion.permanent_delete=true)。删源码/.git 永远拒绝。",
+      "timeout": 300
+    },
+    "stat": {
+      "timeout": 60
+    },
+    "tail": {
+      "timeout": 60
+    },
+    "touch": {
+      "timeout": 120
+    },
+    "wc": {
+      "timeout": 60
+    }
+  },
+  "core_ops": {
+    "confirm_dir": "~/mac-terminal-confirm",
+    "confirm_timeout_seconds": 120,
+    "delay_seconds": 5,
+    "notify": true,
+    "require_confirm": false
+  },
+  "deletion": {
+    "confirm_timeout_seconds": 120,
+    "max_files": 500,
+    "max_total_bytes": 1073741824,
+    "permanent_delete": false,
+    "trash_dir": "~/.Trash"
+  },
+  "deny": {
+    "read": [],
+    "write": []
+  },
+  "log_path": "~/mac-terminal-audit.log",
+  "max_output_chars": 65536,
+  "permission_mode": "standard",
+  "port": 8931,
+  "roots": [
+    "~/Documents/projects"
+  ],
+  "sandbox": {
+    "build_write_subdirs": [
+      "game/build",
+      "game/library",
+      "game/temp",
+      "build",
+      "out",
+      "coverage",
+      ".tmp",
+      "library",
+      "temp"
+    ],
+    "cache_dirs": [
+      "~/.cache",
+      "~/.npm"
+    ],
+    "enabled": true
+  },
+  "token": "CHANGE_ME_generate_with_openssl_rand_hex_32"
+}
