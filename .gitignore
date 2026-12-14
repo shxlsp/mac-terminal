@@ -1,9 +1,15 @@
+# Personal deployment values: never commit
+.env
 config.json
 *token*.txt
+
 __pycache__/
 *.pyc
 *.app/
+MacTerminal.app/
 *.log
 mac-terminal-audit.log
+mac-terminal-server.log
+mac-terminal-server.pid
 mac-terminal-confirm/
 .DS_Store

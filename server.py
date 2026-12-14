@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mac-side terminal service for AI agents (v3: Claude-Code-aligned sandbox).
+"""Mac-side terminal service for Muse (v3: Claude-Code-aligned sandbox).
 
 Runs on the owner's Mac, started and stopped by him manually. Exposes MCP
 tools over Streamable HTTP: `run_command`, plus directory-access
@@ -80,7 +80,7 @@ above all must be cautious):
     only for parameter-locked `git pull` (see README for the proxy
     cost/benefit analysis).
 
-Directory-access requests (2026-12-14, the owner: ~/Documents and /Volumes/ExternalDrive
+Directory-access requests (2026-12-14, the owner: configured roots
 are the standing roots; anything else needs a separate application):
   * `request_directory_access(path, reason)` -- same bearer token.
     Sensitive targets (home itself, ~/.ssh/.aws/.gnupg, system dirs,
@@ -121,6 +121,31 @@ import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+def load_env_file():
+    """Load KEY=VALUE lines from .env (beside this file, then cwd).
+
+    Personal deployment values (host, token, config path) live in .env
+    or the real environment -- never in source. .env is gitignored;
+    see .env.example. Existing environment variables win.
+    """
+    for cand in (Path(__file__).resolve().parent / ".env",
+                 Path.cwd() / ".env"):
+        try:
+            lines = cand.read_text("utf-8").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+                os.environ.setdefault(key, value)
+        break
+
 
 PROTOCOLS = {"2025-11-25", "2025-06-18", "2025-03-26"}
 MAX_ARGV = 64
@@ -456,7 +481,7 @@ class Config:
 
     def is_denied_write(self, p):
         # Any nested repo's .git/hooks|config too, not just a root's
-        # own: with broad roots (~/Documents, /Volumes/ExternalDrive) the repos
+        # own: with broad roots (configured roots) the repos
         # that matter are nested well below the root.
         parts = Path(p).parts
         for i, part in enumerate(parts[:-1]):
@@ -559,7 +584,7 @@ def default_deny_paths(roots):
 
 
 def build_profile(tier, roots, write_paths, cache_dirs, build_subdirs,
-                  deny_read=None, deny_write=None):
+                  deny_read=None, deny_write=None, git_init=False):
     """Generate a Seatbelt (SBPL) profile for one command. Pure function
     so it can be unit-tested off-Mac. Readable on purpose: the owner should be
     able to see exactly what each tier allows."""
@@ -725,15 +750,21 @@ def build_profile(tier, roots, write_paths, cache_dirs, build_subdirs,
                      "directory-metadata and map-exec base allows)")
         lines.append("(deny file-read* file-map-executable %s)" % " ".join(
             "(subpath %s)" % _sbpl_str(p) for p in deny_read))
+    if git_init:
+        # git init must create .git/hooks templates + .git/config;
+        # exempt only this command (core-confirmed) from those denies.
+        deny_write = [p for p in (deny_write or [])
+                      if ".git" not in str(p)]
     if deny_write:
         lines.append("; DENY write (overrides allows above)")
         lines.append("(deny file-write* %s)" % " ".join(
             "(subpath %s)" % _sbpl_str(p) for p in deny_write))
         # Nested repos too: with broad roots the .git that matters is
         # rarely the root's own. Regex deny covers any depth.
-        lines.append("; DENY write any nested .git/hooks|config")
-        lines.append('(deny file-write* '
-                     '(regex #"/\\.git/(hooks|config)(/|$)"))')
+        if not git_init:
+            lines.append("; DENY write any nested .git/hooks|config")
+            lines.append('(deny file-write* '
+                         '(regex #"/\\.git/(hooks|config)(/|$)"))')
     return "\n".join(lines) + "\n"
 
 
@@ -750,10 +781,12 @@ def _deny(reason):
     return {"deny": reason}
 
 
-def _ok(tier, core, cap, write_paths=None, deletion=None, overwrite=None):
+def _ok(tier, core, cap, write_paths=None, deletion=None, overwrite=None,
+        git_init=False):
     return {"tier": tier, "core": core, "timeout_cap": cap,
             "write_paths": write_paths or [],
-            "deletion": deletion, "overwrite": overwrite or []}
+            "deletion": deletion, "overwrite": overwrite or [],
+            "git_init": git_init}
 
 
 def _resolve_in_roots(cwd, arg):
@@ -779,6 +812,16 @@ def _validate(argv, cwd):
         for i, a in enumerate(args):
             if a in ("-m", "--message") and i + 1 < len(args):
                 exempt.add(i + 1)
+    if cmd == "git" and len(args) >= 4 and args[0] == "remote" \
+            and args[1] in ("add", "set-url"):
+        exempt.add(3)
+    if cmd == "git" and len(args) >= 2 and args[0] == "clone":
+        # URL positional is validated strictly in _validate_git
+        # (github.com https/ssh only); exempt it from URL hygiene.
+        for i, a in enumerate(args[1:], start=1):
+            if not a.startswith("-"):
+                exempt.add(i)
+                break
     if cmd == "grep":
         seen_flag_value = False
         for i, a in enumerate(args):
@@ -869,6 +912,15 @@ GIT_FLAGS = {
     # working-tree file is never deleted by this channel.
     "rm": {"--cached", "-r", "--recursive", "-n", "--dry-run",
            "-q", "--quiet"},
+    "init": {"-b", "--initial-branch", "-q", "--quiet"},
+    "clone": {"--depth", "-b", "--branch", "-q", "--quiet"},
+    # push: no --force/--force-with-lease/--delete (GIT_BAD_FLAGS too).
+    "push": {"-u", "--set-upstream", "-v", "--verbose", "--tags"},
+    "remote": {"-v", "--verbose"},
+    "fetch": {"-v", "--verbose", "--tags", "--no-tags"},
+    # reset: --mixed only (index alignment, worktree untouched);
+    # --hard/--soft stay unreachable.
+    "reset": {"--mixed", "-q", "--quiet"},
 }
 
 
@@ -897,6 +949,10 @@ def _validate_git(spec, args, cwd):
             continue
         if a == "-n" and sub == "log":
             i += 2  # -n <count>
+            continue
+        if a in ("-b", "--branch", "--initial-branch", "--depth") \
+                and sub in ("clone", "init"):
+            i += 2  # flag value, not positional
             continue
         if a.startswith("-") and a != "-":
             base = a.split("=", 1)[0]
@@ -967,6 +1023,63 @@ def _validate_git(spec, args, cwd):
             if _resolve_in_roots(cwd, p) is None:
                 return _deny("git rm path outside roots: %r" % p)
         return _ok(TIER_BUILD, True, wr_cap, roots_write)
+    if sub == "init":
+        if len(positional) > 1:
+            return _deny("git init takes at most one path")
+        if positional and _resolve_in_roots(cwd, positional[0]) is None:
+            return _deny("git init path outside roots: %r" % positional[0])
+        return _ok(TIER_BUILD, True, wr_cap, roots_write, git_init=True)
+    if sub == "clone":
+        if not 1 <= len(positional) <= 2:
+            return _deny("git clone takes <url> [dir]")
+        url = positional[0]
+        if not re.fullmatch(
+                r"(https://github\.com/|git@github\.com:)"
+                r"[\w.-]+/[\w.-]+(\.git)?", url):
+            return _deny("git clone url rejected "
+                         "(github.com https/ssh only): %r" % url)
+        if len(positional) == 2 and \
+                _resolve_in_roots(cwd, positional[1]) is None:
+            return _deny("git clone dir outside roots: %r" % positional[1])
+        return _ok(TIER_NETWORK, True, wr_cap, roots_write)
+    if sub == "remote":
+        if not positional:
+            return _ok(TIER_READONLY, False, ro_cap)
+        if positional[0] in ("add", "set-url") and len(positional) == 3:
+            name, url = positional[1], positional[2]
+            if name != "origin":
+                return _deny("git remote add name must be origin")
+            if not re.fullmatch(
+                    r"(https://github\.com/|git@github\.com:)"
+                    r"[\w.-]+/[\w.-]+(\.git)?", url):
+                return _deny("git remote url rejected "
+                             "(github.com https/ssh only): %r" % url)
+            return _ok(TIER_BUILD, True, wr_cap, roots_write,
+                       git_init=True)
+        return _deny("git remote action not allowed: %r "
+                     "(add origin <github url> only)" % positional)
+    if sub == "fetch":
+        if len(positional) > 2:
+            return _deny("git fetch takes [remote] [branch]")
+        for p in positional:
+            if not REF_RE.match(p):
+                return _deny("git fetch argument rejected: %r" % p)
+        return _ok(TIER_NETWORK, True, wr_cap, roots_write)
+    if sub == "reset":
+        if "--mixed" not in rest:
+            return _deny("git reset requires --mixed "
+                         "(--hard/--soft stay manual)")
+        if len(positional) != 1 or not REF_RE.match(positional[0]):
+            return _deny("git reset takes exactly one ref")
+        return _ok(TIER_BUILD, True, wr_cap, roots_write)
+    if sub == "push":
+        if len(positional) > 2:
+            return _deny("git push takes [remote] [branch]")
+        for p in positional:
+            if not REF_RE.match(p):
+                return _deny("git push argument rejected "
+                             "(remote/branch names only): %r" % p)
+        return _ok(TIER_NETWORK, True, wr_cap, roots_write)
     return _deny("git subcommand not implemented: %r" % sub)
 
 
@@ -1409,7 +1522,7 @@ def core_gate(argv, cwd, tier, policy="delay", detail=None,
 
 
 # ------------------------------------------------- directory access API
-# Standing roots come from config (the owner: ~/Documents + /Volumes/ExternalDrive).
+# Standing roots come from config (the owner: configured roots).
 # Anything else goes through here: validate -> the owner local confirm
 # (deletion-grade) -> temporary in-memory grant (TTL, restart drops it).
 
@@ -1681,7 +1794,8 @@ def _run_command(arguments, peer):
         profile = build_profile(tier, CFG.effective_roots(), verdict["write_paths"],
                                 CFG.cache_dirs, CFG.build_subdirs,
                                 CFG.deny_read_paths(),
-                                CFG.deny_write_paths())
+                                CFG.deny_write_paths(),
+                                git_init=verdict.get("git_init", False))
         exec_argv = [sb, "-p", profile, "--"] + list(argv)
 
     if not _run_lock.acquire(blocking=False):
@@ -1979,9 +2093,13 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     global CFG
+    load_env_file()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default="config.json",
-                        help="path to config JSON (default config.json)")
+    parser.add_argument(
+        "--config",
+        default=os.environ.get("MAC_TERMINAL_CONFIG", "config.json"),
+        help="path to config JSON (default $MAC_TERMINAL_CONFIG "
+             "or config.json)")
     args = parser.parse_args()
     CFG = Config(args.config)
     check_sandbox_available(CFG)

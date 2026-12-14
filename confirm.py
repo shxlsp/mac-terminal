@@ -3,7 +3,7 @@
 
 When the server is configured with core_ops.require_confirm=true, a core
 operation (file write, git commit/pull/checkout/stash, deletion) waits
-for the owner to approve it locally. Directory-access requests always wait
+for Sato to approve it locally. Directory-access requests always wait
 (kind=directory_access; approve grants a temporary root). With delay mode, deny cancels inside the
 delay window. Mechanism: pending JSON files in the confirm dir; this
 helper writes <id>.ok / <id>.deny marker files the server polls for.

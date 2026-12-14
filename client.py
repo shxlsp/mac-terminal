@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
-"""Generic MCP client for the mac-terminal server.
+"""Client for the mac-terminal MCP server.
 
-Configuration via environment:
-    MAC_TERMINAL_HOST   MagicDNS host of your Mac, e.g.
-                        your-mac.tailnet.ts.net (required)
-    MAC_TERMINAL_TOKEN  bearer token matching the server config
-                        (required unless a credential proxy injects it)
+Deployment values come from the environment (or a gitignored .env
+beside this file / in cwd -- see .env.example), never from source:
 
-Calls https://$MAC_TERMINAL_HOST/mcp (typically Tailscale serve
-forwarding to 127.0.0.1:8931 on the Mac). Set HTTPS_PROXY if your
-network needs a proxy to reach the tailnet.
+    MAC_TERMINAL_HOST   MagicDNS host of the Mac, e.g.
+                        your-mac.your-tailnet.ts.net (required)
+    MAC_TERMINAL_TOKEN  bearer token; if unset, falls back to the
+                        Muse Secure Vault surrogate named by
+                        MAC_TERMINAL_VAULT_CONNECTOR
+                        (default custom.mac-terminal), which swaps in
+                        the real token only on https requests to
+                        MAC_TERMINAL_HOST.
+
+Calls go through the Tailscale tunnel proxy when HTTPS_PROXY is set
+(port rewritten to 3130).
 
 Usage:
-    MAC_TERMINAL_HOST=your-mac.tailnet.ts.net \
-    MAC_TERMINAL_TOKEN=... python3 client.py list-tools
+    python3 client.py list-tools
     python3 client.py call-tool --name run_command --arguments-file args.json
     args.json e.g. {"argv": ["git", "status"], "cwd": "/path/to/project"}
 
@@ -30,8 +34,30 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-HOST = os.environ.get("MAC_TERMINAL_HOST", "")
-TOKEN = os.environ.get("MAC_TERMINAL_TOKEN", "")
+def _load_env_file():
+    for cand in (Path(__file__).resolve().parent / ".env",
+                 Path.cwd() / ".env"):
+        try:
+            lines = cand.read_text("utf-8").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if key.replace("_", "").isalnum() and not key[0].isdigit():
+                os.environ.setdefault(key, value)
+        break
+
+
+_load_env_file()
+HOST = os.environ.get("MAC_TERMINAL_HOST", "").strip()
+TOKEN = os.environ.get("MAC_TERMINAL_TOKEN", "").strip()
+VAULT_CONNECTOR = os.environ.get("MAC_TERMINAL_VAULT_CONNECTOR",
+                                 "custom.mac-terminal").strip()
 DEFAULT_SERVER = "https://%s/mcp" % HOST if HOST else ""
 
 PROTOCOL = "2025-06-18"
@@ -41,6 +67,20 @@ ALLOWED_TOOLS = {"run_command", "request_directory_access",
 
 class McpError(RuntimeError):
     pass
+
+
+def _tunnel_proxy(explicit):
+    if explicit:
+        return explicit
+    if os.environ.get("TAILSCALE_TUNNEL_PROXY"):
+        return os.environ["TAILSCALE_TUNNEL_PROXY"]
+    https_proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    if https_proxy:
+        parts = urllib.parse.urlsplit(https_proxy)
+        host = parts.hostname or ""
+        # Same proxy host, port 3130 selects Tailscale (connector doc).
+        return "http://%s:3130" % host if host else None
+    return None
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -75,6 +115,13 @@ class Client:
                      "MCP-Protocol-Version": PROTOCOL})
         if TOKEN:
             req.add_header("Authorization", "Bearer " + TOKEN)
+        else:
+            # Optional Muse Secure Vault surrogate path.
+            sys.path.insert(
+                0, "/opt/muse/skills/custom-connector-setup/bin")
+            from dynamic_credentials import add_surrogate_to_request
+            add_surrogate_to_request(req, VAULT_CONNECTOR,
+                                     allowed_hosts=[HOST])
         try:
             with self.opener.open(req, timeout=timeout) as resp:
                 if notification:
@@ -128,7 +175,7 @@ class Client:
     def initialize(self):
         result = self._post("initialize", {
             "protocolVersion": PROTOCOL, "capabilities": {},
-            "clientInfo": {"name": "mac-terminal-client",
+            "clientInfo": {"name": "muse-mac-terminal-client",
                            "version": "0.1.0"}})
         if result.get("protocolVersion") != PROTOCOL:
             raise McpError("server negotiated %r, expected %r"
@@ -139,7 +186,7 @@ class Client:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", default=DEFAULT_SERVER,
-                        help="default: " + DEFAULT_SERVER)
+                        help="default: https://$MAC_TERMINAL_HOST/mcp")
     parser.add_argument("--proxy", help="tunnel proxy URL (see docstring)")
     parser.add_argument("--timeout", type=float, default=7200,
                         help="seconds to wait for a tool call (default 7200)")
@@ -157,7 +204,10 @@ def main():
         if not isinstance(arguments, dict):
             parser.error("arguments must be a JSON object")
 
-    client = Client(args.server, args.proxy or os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy"))
+    if not HOST:
+        parser.error("MAC_TERMINAL_HOST is not set: export it or put "
+                     "it in .env (see .env.example)")
+    client = Client(args.server, _tunnel_proxy(args.proxy))
     client.initialize()
     if args.command == "list-tools":
         result = client._post("tools/list", {})

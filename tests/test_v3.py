@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """v3 tests, runnable on Linux (mock sandbox-exec/osascript/trash):
 deny-beats-allow, deletion plan/trash/confirm/caps, overwrite trashing,
-permission modes. Real Seatbelt enforcement: bin/selfcheck.py on Mac.
+permission modes. Real Seatbelt enforcement: selfcheck.py on Mac.
 
 Run: python3 tests/test_v3.py   (from the connector dir)
 """

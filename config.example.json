@@ -31,7 +31,7 @@
       "timeout": 300
     },
     "git": {
-      "_comment": "status/log/diff/branch 只读档；pull 联网档+核心提醒；add 构建档；commit/checkout/stash 构建档+核心提醒。push/reset/clean/rebase/--amend/--no-verify 永远不在白名单。config 里删掉某个子命令即禁用。",
+      "_comment": "status/log/diff/branch 只读档；pull/clone/push 联网档+核心提醒(clone 仅 github.com、push 无 force)；add 构建档；commit/checkout/stash/rm --cached/init 构建档+核心提醒。reset/clean/rebase/--amend/--no-verify/--force 永远不在白名单。config 里删掉某个子命令即禁用。",
       "subcommands": [
         "status",
         "log",
@@ -41,7 +41,11 @@
         "add",
         "commit",
         "checkout",
-        "stash"
+        "stash",
+        "rm",
+        "init",
+        "clone",
+        "push"
       ],
       "timeout": 60,
       "write_timeout": 600

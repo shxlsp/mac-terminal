@@ -12,8 +12,8 @@ agent ──HTTPS (Tailscale serve)──> server.py (127.0.0.1:8931, 你的 Mac
 
 ## 安全模型（三层防线）
 
-1. **白名单命令 + argv 逐项校验，无 shell**：工作目录锁定在配置的 `roots` 内；`git push/reset`、`npm install` 等永远不可达。
-2. **Seatbelt 沙箱三档**（对齐 Claude Code 方案）：只读档不可写禁网、构建档只写构建产物子目录+缓存禁网、联网档只给参数锁死的 `git pull`。deny default，home 除 `.gitconfig` 外全关（含 `~/.ssh`）；敏感路径 deny 优先（`~/.ssh/.aws/.gnupg` 禁读、任意深度 `.git/hooks|config`、LaunchAgents/Daemons 禁写）。fail-closed：沙箱不可用则拒绝执行，绝不裸跑。
+1. **白名单命令 + argv 逐项校验，无 shell**：工作目录锁定在配置的 `roots` 内；`git reset`、`npm install`、force push 等永远不可达。
+2. **Seatbelt 沙箱三档**（对齐 Claude Code 方案）：只读档不可写禁网、构建档只写构建产物子目录+缓存禁网、联网档只给参数锁死的 `git pull/clone/push`（clone 仅 github.com、push 无 force）。deny default，home 除 `.gitconfig` 外全关（含 `~/.ssh`）；敏感路径 deny 优先（`~/.ssh/.aws/.gnupg` 禁读、任意深度 `.git/hooks|config`、LaunchAgents/Daemons 禁写）。fail-closed：沙箱不可用则拒绝执行，绝不裸跑。
 3. **核心操作本地审批 + 全量审计**：写文件、commit、联网、删除等核心操作弹窗提醒/确认；每条操作记 JSON 审计日志（`~/mac-terminal-audit.log`），令牌永不入日志。
 
 ### 删除策略（最高规格）
@@ -37,6 +37,7 @@ roots 外目录由 agent 申请（路径+理由必填），你本地确认后临
 ```bash
 git clone <this-repo> ~/mac-terminal && cd ~/mac-terminal
 cp config.example.json config.json   # 改 roots 为你的项目目录
+cp .env.example .env                 # 填 MAC_TERMINAL_HOST / TOKEN
 openssl rand -hex 32 > ~/mac-terminal-token.txt && chmod 600 ~/mac-terminal-token.txt
 python3 selfcheck.py --root ~/Documents/projects   # 沙箱自检，应全过
 python3 server.py --config config.json
@@ -48,11 +49,11 @@ python3 server.py --config config.json
 tailscale serve --bg --https=443 http://127.0.0.1:8931
 ```
 
-agent 侧用通用 MCP 客户端（`client/client.py`，或任何 MCP 客户端连 `https://your-mac.tailnet.ts.net/mcp`，Bearer 令牌）：
+agent 侧用通用 MCP 客户端（`client.py`，或任何 MCP 客户端连 `https://your-mac.tailnet.ts.net/mcp`，Bearer 令牌）：
 
 ```bash
 MAC_TERMINAL_HOST=your-mac.tailnet.ts.net MAC_TERMINAL_TOKEN=<token> \
-  python3 client/client.py list-tools
+  python3 client.py list-tools
 ```
 
 工具：`run_command`、`request_directory_access`、`get_directory_access_request`、`list_directory_roots`。
@@ -77,7 +78,7 @@ cd app && ./build.sh && open MacTerminal.app   # 需 Xcode Command Line Tools
 
 ## 配置说明
 
-见 `config.example.json` 内注释：`roots`（可访问目录）、`commands`（白名单，删掉即禁用）、`permission_mode`、`core_ops`（确认超时/延迟）、`deletion`（废纸篓/上限）、`sandbox`（构建可写子目录/缓存）、`deny`（追加禁读/禁写）。令牌优先级：环境变量 `MAC_TERMINAL_TOKEN` > config > `~/mac-terminal-token.txt`。
+见 `config.example.json` 内注释：`roots`（可访问目录）、`commands`（白名单，删掉即禁用）、`permission_mode`、`core_ops`（确认超时/延迟）、`deletion`（废纸篓/上限）、`sandbox`（构建可写子目录/缓存）、`deny`（追加禁读/禁写）。令牌优先级：环境变量 `MAC_TERMINAL_TOKEN` > config > `~/mac-terminal-token.txt`。个人部署值（host/token/config 路径）全部走环境变量或 gitignored 的 `.env`（见 `.env.example`），源码零个人信息；`config.json` 同样不进仓库。client 调用：`MAC_TERMINAL_HOST=your-mac.your-tailnet.ts.net python3 client.py list-tools`（或把 host 写进 `.env`）。
 
 ## 测试
 

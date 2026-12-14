@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-shot sandbox self-check, to run ON the owner's Mac before trusting v3.
+"""One-shot sandbox self-check, to run ON Sato's Mac before trusting v3.
 
 Exercises the exact Seatbelt profiles the server generates (imported
 from server.py, so what is tested is what will run) and prints
@@ -23,7 +23,7 @@ PASS/FAIL/SKIP with the expected result for each check:
      real use deletion ALWAYS waits for confirm.py approve)
 
 Usage:
-    python3 selfcheck.py --root /path/to/project
+    python3 selfcheck.py --root /Volumes/T7/myP/roguelike-xiyi
     python3 selfcheck.py --root <dir> --no-notify
 
 Nothing outside /tmp and <root>/build is written; check 3's target file

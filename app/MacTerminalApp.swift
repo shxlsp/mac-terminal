@@ -102,7 +102,7 @@ final class AppState: ObservableObject {
     @Published var auditLogPath: String = "~/mac-terminal-audit.log"
 
     @AppStorage("configPath") var configPath: String =
-        "~/mac-terminal/config.json"
+        NSHomeDirectory() + "/mac-terminal/config.json"
     @AppStorage("autoStartService") var autoStartService: Bool = true
     @AppStorage("autoStartBridge") var autoStartBridge: Bool = true
     @AppStorage("stopServiceOnQuit") var stopServiceOnQuit: Bool = false

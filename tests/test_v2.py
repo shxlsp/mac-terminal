@@ -2,7 +2,7 @@
 """v2 tests, runnable on Linux: profile generation, tier mapping,
 argument validation, core-op gate (mock osascript), fail-closed sandbox
 (mock sandbox-exec), audit fields. Real Seatbelt enforcement can only be
-verified on the owner's Mac via bin/selfcheck.py.
+verified on the owner's Mac via selfcheck.py.
 
 Run: python3 tests/test_v2.py   (from the connector dir)
 """
